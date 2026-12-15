@@ -1,4 +1,4 @@
-# PulseMex Backend (v2: cloud-ready)
+# PulseMex Backend (cloud-ready)
 
 FastAPI backend for an offline-first hospital system that now also scales out: SQLite for LAN/offline/tests,
 PostgreSQL (pooled) for multi-instance cloud deployments, shared lockout/rate-limit state (Redis or the database),
