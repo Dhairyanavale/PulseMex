@@ -1,0 +1,7 @@
+.env
+.env.cloud
+data/
+__pycache__/
+*.pyc
+vendor_private.key
+revoked_ids.txt

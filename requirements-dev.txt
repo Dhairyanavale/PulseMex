@@ -1,0 +1,3 @@
+# Local development + tests on any OS. No compiled extras (no PostgreSQL/Redis/S3 drivers): those tests skip.
+-r requirements.txt
+httpx>=0.27,<1.0

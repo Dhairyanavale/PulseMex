@@ -1,0 +1,38 @@
+# Render blueprint TEMPLATE (managed PostgreSQL + Redis-compatible Key Value + Docker web service).
+# Not executed in my test environment: check field names/plans against Render's current blueprint docs.
+databases:
+  - name: pulsemex-db
+    databaseName: pulsemex
+    user: pulsemex
+    plan: basic-256mb
+services:
+  - type: keyvalue
+    name: pulsemex-redis
+    plan: starter
+    ipAllowList: []                          # internal connections only
+  - type: web
+    name: pulsemex-api
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health/live
+    preDeployCommand: python -m app.cli migrate
+    envVars:
+      - { key: APP_ENV, value: production }
+      - { key: DEPLOYMENT_MODE, value: cloud }
+      - { key: AUTO_MIGRATE, value: "false" }
+      - { key: WEB_CONCURRENCY, value: "2" }
+      - { key: FORWARDED_ALLOW_IPS, value: "*" }
+      - { key: DB_ALLOW_INSECURE_TRANSPORT, value: "true" }   # Render internal network; remove if you add ?sslmode=require
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: DATABASE_URL, fromDatabase: { name: pulsemex-db, property: connectionString } }
+      - { key: REDIS_URL, fromService: { type: keyvalue, name: pulsemex-redis, property: connectionString } }
+      - { key: OBJECT_STORE, value: s3 }
+      - { key: MULTI_TENANT, value: "true" }
+      # set these in the dashboard (sync: false = prompted, never stored in git):
+      - { key: CORS_ORIGINS, sync: false }
+      - { key: LICENSE_PUBLIC_KEY, sync: false }
+      - { key: PII_ENCRYPTION_KEYS, sync: false }
+      - { key: S3_BUCKET, sync: false }
+      - { key: S3_ENDPOINT_URL, sync: false }
+      - { key: AWS_ACCESS_KEY_ID, sync: false }
+      - { key: AWS_SECRET_ACCESS_KEY, sync: false }

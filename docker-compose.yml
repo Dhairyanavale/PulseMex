@@ -1,0 +1,14 @@
+# LAN / single-node install: SQLite on a volume, no other services.
+#   cp .env.example .env   (set JWT_SECRET, LICENSE_PUBLIC_KEY, CORS_ORIGINS)   then:   docker compose up -d --build
+services:
+  pulsemex:
+    build:
+      context: .
+      args: { EXTRAS: lan, WITH_PG_CLIENT: "false" }
+    ports: ["8080:8080"]
+    env_file: .env
+    environment: { DEPLOYMENT_MODE: lan, DB_PATH: /data/pulsemex.db, WEB_CONCURRENCY: "2" }
+    volumes: ["pulsemex-data:/data"]
+    restart: unless-stopped
+volumes:
+  pulsemex-data:

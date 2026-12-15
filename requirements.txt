@@ -1,0 +1,12 @@
+# Core runtime. Everything here is pure Python except pydantic-core (via pydantic) and cryptography,
+# which list prebuilt CPython 3.15 / Windows x64 wheels on PyPI for the versions required below -> no C++ compiler.
+fastapi>=0.110,<1.0
+# Plain uvicorn on purpose. "uvicorn[standard]" drags in PyYAML, httptools and watchfiles, which have to be
+# compiled when a new Python has no wheel for them yet. (It is used in requirements-cloud.txt for Linux containers.)
+uvicorn>=0.29,<1.0
+pydantic>=2.5,<3.0; python_version < "3.15"
+pydantic>=2.14,<3.0; python_version >= "3.15"      # 2.13.x pins a pydantic-core that has no cp315 wheel
+PyJWT>=2.7,<3.0
+cryptography>=42.0; python_version < "3.15"
+cryptography>=50.0.2; python_version >= "3.15"
+openpyxl>=3.1,<4.0                      # Excel export (pure Python, no compiler needed)

@@ -1,0 +1,142 @@
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,6 +1,11 @@
+-# Core (LAN / SQLite install)
++# Core runtime. Everything here is pure Python except pydantic-core (via pydantic) and cryptography,
++# which list prebuilt CPython 3.15 / Windows x64 wheels on PyPI for the versions required below -> no C++ compiler.
+ fastapi>=0.110,<1.0
+-uvicorn[standard]>=0.29,<1.0
+-pydantic>=2.5,<3.0
++# Plain uvicorn on purpose. "uvicorn[standard]" drags in PyYAML, httptools and watchfiles, which have to be
++# compiled when a new Python has no wheel for them yet. (It is used in requirements-cloud.txt for Linux containers.)
++uvicorn>=0.29,<1.0
++pydantic>=2.5,<3.0; python_version < "3.15"
++pydantic>=2.14,<3.0; python_version >= "3.15"      # 2.13.x pins a pydantic-core that has no cp315 wheel
+ PyJWT>=2.7,<3.0
+-cryptography>=42.0
++cryptography>=42.0; python_version < "3.15"
++cryptography>=50.0.2; python_version >= "3.15"
+--- a/requirements-dev.txt
++++ b/requirements-dev.txt
+@@ -1,2 +1,3 @@
+--r requirements-cloud.txt
++# Local development + tests on any OS. No compiled extras (no PostgreSQL/Redis/S3 drivers): those tests skip.
++-r requirements.txt
+ httpx>=0.27,<1.0
+--- a/requirements-cloud.txt
++++ b/requirements-cloud.txt
+@@ -1,5 +1,6 @@
+-# Cloud / multi-instance: PostgreSQL pool, Redis, S3-compatible object storage
++# Cloud / multi-instance (Linux containers): fast HTTP stack + PostgreSQL pool + Redis + S3-compatible storage.
+ -r requirements.txt
++uvicorn[standard]>=0.29,<1.0
+ psycopg[binary,pool]>=3.1,<4.0
+ redis>=5.0,<6.0
+ boto3>=1.34,<2.0
+--- a/app/config.py
++++ b/app/config.py
+@@ -10,6 +10,9 @@
+ from typing import List
+ 
+ STATE_BACKENDS = ("auto", "memory", "db", "redis")
++# Dev-only default. 32+ bytes so PyJWT does not warn about a short HMAC key; production refuses it.
++DEV_JWT_SECRET = "dev-only-change-me-dev-only-change-me"
++KNOWN_DEV_SECRETS = ("", "dev-only-change-me", DEV_JWT_SECRET)
+ TENANT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+ 
+ 
+@@ -41,7 +44,7 @@
+     db_allow_insecure_transport: bool = False
+     auto_migrate: bool = True
+     # --- auth ---
+-    jwt_secret: str = "dev-only-change-me"
++    jwt_secret: str = DEV_JWT_SECRET
+     jwt_ttl_minutes: int = 480
+     # --- tenancy / licensing ---
+     multi_tenant: bool = False
+@@ -124,7 +127,7 @@
+             return p
+ 
+         # ---- production-only rules ----
+-        if self.jwt_secret in ("", "dev-only-change-me") or len(self.jwt_secret) < 32 or len(set(self.jwt_secret)) < 10:
++        if self.jwt_secret in KNOWN_DEV_SECRETS or len(self.jwt_secret) < 32 or len(set(self.jwt_secret)) < 10:
+             p.append("JWT_SECRET must be 32+ random characters (python -c \"import secrets;print(secrets.token_urlsafe(48))\")")
+         if "*" in self.cors_origins or not self.cors_origins:
+             p.append("CORS_ORIGINS must list your frontend origin(s); '*' is not allowed in production")
+@@ -169,7 +172,7 @@
+         db_connect_timeout=_int("DB_CONNECT_TIMEOUT", 10),
+         db_allow_insecure_transport=_bool("DB_ALLOW_INSECURE_TRANSPORT", False),
+         auto_migrate=_bool("AUTO_MIGRATE", True),
+-        jwt_secret=os.getenv("JWT_SECRET", "dev-only-change-me"),
++        jwt_secret=os.getenv("JWT_SECRET", DEV_JWT_SECRET),
+         jwt_ttl_minutes=_int("JWT_TTL_MINUTES", 480),
+         multi_tenant=_bool("MULTI_TENANT", False),
+         default_tenant=os.getenv("DEFAULT_TENANT", "default"),
+--- a/app/db.py
++++ b/app/db.py
+@@ -145,11 +145,20 @@
+         return self.one("SELECT 1 AS ok")["ok"] == 1
+ 
+     def close(self):
++        if getattr(self, "_closed", False):
++            return
++        self._closed = True
+         if self.dialect == "sqlite":
+             self._conn.close()
+         else:
+             self.pool.close()
+ 
++    def __del__(self):              # Python 3.13+ warns about unclosed sqlite3 connections
++        try:
++            self.close()
++        except Exception:
++            pass
++
+ 
+ def _pg_configure(conn):  # pragma: no cover - needs a live PostgreSQL
+     """Make PostgreSQL rows look like SQLite rows: JSON as text, timestamps as ISO-8601 'Z'."""
+--- a/app/cli.py
++++ b/app/cli.py
+@@ -141,17 +141,20 @@
+         tmp = os.path.join(d, "src.db")
+         shutil.copy(a.source, tmp)
+         src = Database(tmp)
+-        migrations.apply(src)
+-        tables = [("tenants", None), ("users", None), ("settings", None), ("patients", "id"), ("reports", "id"),
+-                  ("stock", None), ("ledger", None), ("attachments", None)]
+-        for t, _ in tables:
+-            rows = src.all(f"SELECT * FROM {t}")
+-            for r in rows:
+-                cols = list(dict(r).keys())
+-                with dst.tx() as c:
+-                    c.execute(f"INSERT INTO {t}({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+-                              [r[k] for k in cols])
+-            print(f"copied {len(rows):>6} row(s) -> {t}")
++        try:
++            migrations.apply(src)
++            tables = [("tenants", None), ("users", None), ("settings", None), ("patients", "id"), ("reports", "id"),
++                      ("stock", None), ("ledger", None), ("attachments", None)]
++            for t, _ in tables:
++                rows = src.all(f"SELECT * FROM {t}")
++                for r in rows:
++                    cols = list(dict(r).keys())
++                    with dst.tx() as c:
++                        c.execute(f"INSERT INTO {t}({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
++                                  [r[k] for k in cols])
++                print(f"copied {len(rows):>6} row(s) -> {t}")
++        finally:
++            src.close()          # Windows cannot delete the temp folder while this file is still open
+     if dst.dialect == "postgresql":
+         with dst.tx() as c:
+             for t in ("patients", "reports"):
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -34,7 +34,7 @@
+         self.assertEqual(Settings().problems(), [])
+ 
+     def test_jwt_secret_rules(self):
+-        for bad in ("", "dev-only-change-me", "short", "a" * 40):
++        for bad in ("", "dev-only-change-me", Settings().jwt_secret, "short", "a" * 40):
+             self.assertTrue(self.has(prod(jwt_secret=bad), "JWT_SECRET"), bad)
+ 
+     def test_cors_rules(self):

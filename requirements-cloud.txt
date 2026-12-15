@@ -1,0 +1,6 @@
+# Cloud / multi-instance (Linux containers): fast HTTP stack + PostgreSQL pool + Redis + S3-compatible storage.
+-r requirements.txt
+uvicorn[standard]>=0.29,<1.0
+psycopg[binary,pool]>=3.1,<4.0
+redis>=5.0,<6.0
+boto3>=1.34,<2.0
